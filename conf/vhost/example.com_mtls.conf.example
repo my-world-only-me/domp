@@ -32,6 +32,7 @@ server {
     error_log  /usr/local/openresty/nginx/logs/mtls.example.com.error.log;
 
     include /etc/nginx/ext/page.conf;
+    set $client_ip $remote_addr;
     include /etc/nginx/ext/waf.conf;
 
     # 公开区域

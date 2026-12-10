@@ -29,6 +29,8 @@ services:
       WAF_REDIS_HOST: redis
       WAF_REDIS_PORT: "6379"
       WAF_REDIS_PASS: ${REDIS_PASSWORD:-}
+      # 回源鉴权令牌：与 CDN「自定义回源请求头 X-Origin-Token」保持一致
+      ORIGIN_TOKEN: ${ORIGIN_TOKEN:-}
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - ./conf/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro

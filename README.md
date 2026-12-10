@@ -108,11 +108,28 @@ docker compose ps
 > `ssl_verify_client optional` 会让浏览器弹证书选择框，所以只在该站点开启。
 > 不想打扰前台访客可以用「双端口」：8443 公开、9443 强制 `on`，stream 层再加一条映射。
 
+## 真实客户端 IP：回源鉴权（替代回源网段）
+
+EdgeOne 免费版已不再提供回源 IP 段，所以 `set_real_ip_from` 这条路走不通
+（没有可信网段＝信任任何人）。改用**回源令牌**：
+
+1. CDN 控制台给回源请求加自定义头：`X-Origin-Token: <openssl rand -hex 32>`
+2. 源站 `ORIGIN_TOKEN` 填同一个值（`.env`）
+3. `conf/nginx/ext/origin_guard.conf` 在 access 阶段校验：
+   - 不匹配 → `444` 直接断连，扫描器和直连 IP 进不来
+   - 匹配 → 从 `EO-Connecting-IP` / `X-Forwarded-For` 取第一跳，写入 `$client_ip`
+4. WAF、限速、访问日志统一读 `$client_ip`
+
+信任链变成「令牌保密 ⇒ 头可信」，与 IP 列表无关，CDN 换节点也不用维护。
+
+> 令牌没配时 `origin_guard` 会放行并退回 `remote_addr`，避免把自己锁在门外；
+> 但**上线务必配上**，否则直连流量又回到「可伪造 IP」的状态。
+
 ## 安全审查：本次修掉的四处问题
 
 | # | 问题 | 影响 | 处理 |
 |---|---|---|---|
-| 1 | `real_ip_header` 采信任意来源的头 + `set_real_ip_from 0.0.0.0/0` | 伪造 `X-Forwarded-For` 即可绕过 IP 封禁与 CC 限速 | 改为只信任白名单网段，示例用文档网段 |
+| 1 | 信任任意来源的转发头（`set_real_ip_from 0.0.0.0/0`） | 伪造 `X-Forwarded-For` 即可绕过 IP 封禁与 CC 限速 | 改为回源令牌校验，直连 444 |
 | 2 | WAF 里硬编码 Redis 明文口令 | 口令随代码外泄 | 只从环境变量读，仓库无默认值 |
 | 3 | `waf.conf` 带 UTF-8 BOM | nginx 启动报 `unknown directive "﻿#"` | 全仓库校验并去除 BOM |
 | 4 | `upstream` 在 vhost 之后加载 | `no port in upstream`，配置起不来 | upstream 先于 `conf.d` 加载 |

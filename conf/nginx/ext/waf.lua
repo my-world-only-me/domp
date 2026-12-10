@@ -87,18 +87,25 @@ function _M.in_cidrs(ip, list)
 end
 
 -- 取客户端真实 IP
---   config.client_ip.header 为空 → remote_addr
---   非空 → 只有 remote_addr 落在 trusted_cidrs 里才采信该头，否则一律 remote_addr
+--   1. 若 vhost 里 set 了 $client_ip，且被 origin_guard 校验过，优先用它
+--      （CDN 回源鉴权模式：token 保密 ⇒ 头可信）
+--   2. 否则退回 remote_addr
+--
+-- 不直接信任 X-Forwarded-For 的原因见 origin_guard.conf 顶部说明。
 function _M.real_ip(cfg)
     local c = (cfg and cfg.client_ip) or {}
+
+    local v = c.use_var and ngx.var[c.use_var]
+    if v and v ~= "" then return v end
+
     local remote = ngx.var.remote_addr
     if not c.header or c.header == "" then return remote end
     if not _M.in_cidrs(remote, c.trusted_cidrs) then return remote end
 
     local key = "http_" .. c.header:lower():gsub("-", "_")
-    local v = ngx.var[key]
-    if not v then return remote end
-    local first = v:match("^%s*([^,%s]+)")
+    local hv = ngx.var[key]
+    if not hv then return remote end
+    local first = hv:match("^%s*([^,%s]+)")
     if first and ip2int(first) then return first end
     return remote
 end
