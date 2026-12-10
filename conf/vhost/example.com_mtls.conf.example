@@ -1,0 +1,78 @@
+# ============================================================================
+# mTLS 示例站点：整站公开，只有 /admin/ 与 /api/private/ 要求客户端证书
+#
+# 启用步骤：
+#   1. ./opt/mtls/gen-ca.sh && ./opt/mtls/gen-server.sh mtls.example.com
+#   2. 把 pki/ca.crt、pki/crl.pem 放到 conf/nginx/cert/mtls/
+#   3. 复制本文件去掉 .example 后缀并改域名，nginx -t 通过后 reload
+#   4. 客户端：./opt/mtls/gen-client.sh alice → 交付 alice.p12
+#
+# 注意：ssl_verify_client optional 会让支持 mTLS 的浏览器在握手时弹证书选择框，
+# 所以只在这一台站点开启，不要放进 http 全局。
+# ============================================================================
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name mtls.example.com;
+
+    ssl_certificate     /etc/nginx/cert/example.com.crt;
+    ssl_certificate_key /etc/nginx/cert/example.com.key;
+    include /etc/nginx/cert/options-ssl-nginx.conf;
+
+    # ── mTLS：私有 CA ────────────────────────────────────────────────────
+    ssl_client_certificate /etc/nginx/cert/mtls/ca.crt;
+    ssl_crl                /etc/nginx/cert/mtls/crl.pem;
+    ssl_verify_depth       2;
+    ssl_verify_client      optional;
+
+    root  /usr/local/openresty/nginx/html/mtls.example.com;
+    index index.php index.html;
+
+    access_log /usr/local/openresty/nginx/logs/mtls.example.com.log;
+    error_log  /usr/local/openresty/nginx/logs/mtls.example.com.error.log;
+
+    include /etc/nginx/ext/page.conf;
+    include /etc/nginx/ext/waf.conf;
+
+    # 公开区域
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    # 需要客户端证书：无证书或验签失败一律 403
+    location ^~ /admin/ {
+        if ($mtls_state != "ok") {
+            return 403;
+        }
+
+        include /etc/nginx/ext/header.conf;
+
+        location ~ [^/]\.php(/|$) {
+            fastcgi_pass  php_fpm;
+            fastcgi_index index.php;
+            include       fastcgi.conf;
+
+            # 证书身份传给 PHP：$_SERVER['HTTP_X_CLIENT_*']
+            fastcgi_param HTTP_X_CLIENT_VERIFY      $ssl_client_verify;
+            fastcgi_param HTTP_X_CLIENT_DN          $ssl_client_s_dn;
+            fastcgi_param HTTP_X_CLIENT_SERIAL      $ssl_client_serial;
+            fastcgi_param HTTP_X_CLIENT_FINGERPRINT $ssl_client_fingerprint;
+        }
+
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    # 机器对机器接口，同样要证书
+    location ^~ /api/private/ {
+        if ($mtls_state != "ok") {
+            return 403;
+        }
+
+        include /etc/nginx/ext/proxy.conf;
+        proxy_pass http://app_backend;
+        proxy_set_header X-Client-Verify      $ssl_client_verify;
+        proxy_set_header X-Client-DN          $ssl_client_s_dn;
+        proxy_set_header X-Client-Serial      $ssl_client_serial;
+        proxy_set_header X-Client-Fingerprint $ssl_client_fingerprint;
+    }
+}

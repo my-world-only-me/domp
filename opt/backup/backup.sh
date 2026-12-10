@@ -90,10 +90,35 @@ backupFile()
     uploadToCOS $domain $back_path/$domain\_$TODAY\.zip    
 }
 
+# PostgreSQL 备份：复用 conf/postgres 容器，pg_dump 自定义格式（可用 pg_restore 选择性恢复）
+# ./backup.sh pg <domain> <dbname> <pguser> [container] [back_path]
+backupPG()
+{
+    domain=$1
+    dbname=$2
+    pguser=$3
+    pg_container=${4:-postgres}
+    back_path=${5:-/data/wwwbackup/$domain}
+    test -d $back_path || mkdir -p $back_path || exit 2
+
+    dumpfile=$back_path/$domain\_pg_$TODAY.dump
+    docker exec "$pg_container" pg_dump -U "$pguser" -Fc --no-owner --no-acl "$dbname" > "$dumpfile" || {
+        echo "pg_dump failed! check container/db/user" && exit 2
+    }
+    test -s "$dumpfile" || (echo "pg_dump produced empty file" && exit 2)
+
+    $ZIP -P$mypassword -m $dumpfile.zip "$dumpfile" && \
+    uploadToCOS $domain "$dumpfile.zip"
+}
+
 while [ $1 ]; do
     case $1 in
         '--db' | 'db' )
         backupDB $2 $3 $4 $5 $6
+        exit
+        ;;
+        '--pg' | 'pg' )
+        backupPG $2 $3 $4 $5 $6
         exit
         ;;
         '--file' | 'file' )

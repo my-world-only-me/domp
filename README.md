@@ -1,136 +1,143 @@
-### 一、简单介绍
-domp是`Docker+Openresty+php-fpm+MySQL`环境的首字母缩写，可以基于Docker快速部署`Openresty + php-fpm + MySQL`，并且支持开启redis动、静态缓存优化。
+# domp
 
-domp用到的Docker镜像全部来自`hub.docker.com`的官方镜像，其中php-fpm因为各网站需求的模块各异，所以单独抽出来自定义编译，基于Dockerfile，过程透明，可完全自定义。
+Docker + OpenResty + PHP-FPM + MariaDB/PostgreSQL + Redis 的一体化 LNMP 环境。
 
-通过domp来部署一个php网站环境，不考虑国内网络因素，耗时不超过5分钟，而通过OneinStack或lnmp一键安装包少说也要40分钟甚至1小时以上，高下立判。目前张戈博客完全基于domp稳定运行半年有余，性能、稳定性、可运维性还是值得肯定的！
+仓库里的配置是**按实际部署重新编写的示例**：域名统一 `example.com`、网段用 RFC 5737
+文档地址、口令全为占位符，不含任何真实数据。
 
-### 二、环境要求
-理论上可以基于任何支持docker的平台，不过domp内置的一些脚本是基于centos 7编写，所以如果是非centos 7系统，不可以通过脚本快速部署，请参见下面的附录。
-
-### 三、目录及文件说明（必读）：
-```
-[root@localhost]# tree
-.
-├── docker-compose.yml   # docker 编排配置
-├── Dockerfile           # php-fpm docker镜像编译文件（可自定义）
-├── etc                  # 配置目录
-│   ├── nginx
-│   │   ├── cert         # 证书一级SSL公共配置存放目录，若启用https，请将证书放到此目录
-│   │   │   └── options-ssl-nginx.conf
-│   │   └── conf.d           # nginx 配置目录
-│   │       ├── common.conf  # nginx 公共配置
-│   │       ├── ext          # nginx 拓展配置
-│   │       │   ├── header.conf  # header 通用配置
-│   │       │   ├── proxy.conf   # proxy 通用配置
-│   │       │   └── ssl.conf     # ssl 跳转配置
-│   │       └── vhost            # 虚拟主机配置（必须修改的配置），已放置2个参考实例配置，仅供参考：
-│   │           ├── yourdomain.com_cache.conf  # 站点配置文件（带缓存），实际使用需要将yourdomain.com改成实际域名。
-│   │           └── yourdomain.com.conf        # 站点配置文件（无缓存），实际使用需要将yourdomain.com改成实际域名。
-│   └── php
-│       ├── dockerfile  # php-fpm 镜像编译配置（已添加5.6、7.0-7.2版本编译文件）
-│       │   ├── 56
-│       │   │   └── Dockerfile
-│       │   ├── 70
-│       │   │   └── Dockerfile
-│       │   ├── 71
-│       │   │   └── Dockerfile
-│       │   └── 72
-│       │       └── Dockerfile
-│       └── php-fpm.d
-│           └── php-fpm.conf # php-fpm 配置
-├── init.sh  # domp 初始化并启动的脚本
-├── LICENSE
-├── opt
-│   ├── backup
-│   │   └── backup.sh # 基于 腾讯云COS备份脚本，需要先安装并配置 coscmd，参考：https://cloud.tencent.com/document/product/436/10976
-│   ├── g_cache.sh    # 基于 shell 的预缓存脚本，需要自行修改并添加定时任务，参考：https://zhang.ge/5095.html
-│   └── g_deathlink_file.sh # 基于 shell 的死链生成脚本，需要自行修改并添加定时任务，参考：https://zhang.ge/5038.html
-├── README.md
-└── reload_php.sh  # php reload脚本，build镜像的时候回ADD到镜像里面。
-```
-### 四、快速拉起domp环境
-#### 1、 克隆代码
-```
-mkdir -p /data && cd /data
-git clone https://github.com/jagerzhang/domp.git
-```
-#### 2、修改MySQL root密码、指定php版本
-```
-vim docker-compose.yml
-找到：
-- "MYSQL_ROOT_PASSWORD=yourpassword"
-将 yourpassword 改成自定义密码
-
-找到：
-build: ./etc/php/dockerfile/72/ 
-将72改成需要的php版本，目前支持56、70、71、72 四个版本，若无版本刚需，使用默认的7.2即可！
-```
-Ps: 若因国内功夫墙导致php-fpm在线编译失败，可以如下修改：
-```
-vim docker-compose.yml
-找到：
-php-fpm:
-    build: ./etc/php/dockerfile/72/
-    container_name: php-fpm
-    image: php-fpm:7.2
-改为：
-php-fpm:
-    #build: ./etc/php/dockerfile/72/
-    container_name: php-fpm
-    image: jagerzhang/php-fpm:7.2 # 这里直接使用张戈做好的镜像即可，版本同样有 5.6，7.0-7.2。如果一定有特殊php模块需求则不能使用。
-```
-#### 3、自定义php模块
-##### php5.6 ~ 7.2 参考以下内容操作
-```
-vim etc/php/dockerfile/72/Dockerfile
-
-# 找到如下语句，若满足要求则无需修改，若缺少某模块，则加上 php72w-模块名称，pecl的可能要额外加上 pecl
-yum install -y memcached php72w-fpm php72w-gd php72w-pecl-memcached php72w-opcache php72w-mysql php72w-mbstring php72w-pecl-redis
-```
-##### php7.3 ~ 7.4 参考以下内容操作
-```
-vim etc/php/dockerfile/74/Dockerfile
-
-# 参考官方安装拓展的方法：使用内置命令 docker-php-ext-install / pecl install / docker-php-ext-enable 安装即可，请参考文档：https://hub.docker.com/_/php (How to install more PHP extensions)
+## 架构
 
 ```
+公网 443 ──► stream 层（按 SNI 分流，ssl_preread）
+               ├─ example.com / blog.example.com ──► 127.0.0.1:8443 ──► vhost ──► php_fpm
+               ├─ smtp/imap/pop.example.com     ──► 127.0.0.1:1465/1993/1995（mail 模块）
+               └─ 未知域名 / 直连 IP             ──► 127.0.0.1:1443（诱饵证书）
 
-#### 4、启动domp
+vhost ──► WAF（access 阶段拦截 + log 阶段扫描计数自动封禁）
+      ──► Redis（黑名单 L2 / 计数器）
 ```
-bash init.sh
 
-docker ps # 查看是否正常启动
-CONTAINER ID        IMAGE                        COMMAND                  CREATED             STATUS              PORTS                                 NAMES
-2fdcd10d05c6        openresty/openresty:centos   "/usr/bin/openresty …"   2 hours ago         Up 2 hours                                                openresty
-eb5684527e4b        php-fpm:7.2                  "php-fpm -F"             2 hours ago         Up 2 hours                                                php-fpm
-41381dea3d7f        redis:latest                 "docker-entrypoint.s…"   2 hours ago         Up 2 hours          127.0.0.1:6379->6379/tcp              redis
-1f6278298539        mysql:8.0                    "docker-entrypoint.s…"   4 days ago          Up 4 days           127.0.0.1:3306->3306/tcp, 33060/tcp   mysql
+关键点：站点只监听内网 `8443`，公网 443 由 stream 层接管。这样同一 IP 能同时跑
+HTTPS 站点与邮件协议，扫描器直连 IP 只会拿到诱饵证书。
+
+## 目录
+
 ```
-### 五、配置网站
-
-#### 1、虚拟主机配置说明
-domp 默认已经自带了2种虚拟主机配置：`yourdomain.com.conf` 和 `yourdomain.com_cache.conf`，第一个不带`redis`缓存，第二个带`redis`缓存，自行选择一个，然后删除另一个即可。然后参考这个配置文件来定制自己网站的配置文件。若看不懂这个配置文件，可以直接拷贝网站原来的`vhost`配置文件也可以。
-
-#### 2、https证书配置说明
-https证书请放置到 `domp/etc/nginx/cert` 目录，然后在vhost配置中引用即可，注意在vhost里面的配置要变为：`/etc/nginx/cert/证书名字` ，而非`domp/etc/nginx/cert` 目录，因为已经挂载到了`docker`里面了！！！
-
-#### 3、缓存配置说明
-若开启了openresty+redis缓存，且正好又是wordpress网站，则可以安装下`nginx-hepler`和`Redis Object Cache`插件，天然绝配！后续有时间会有domp一系列的文章分享，敬请期待：https://zhang.ge/ 。
-
-## 附录
-### 非centos环境使用参考
-
-1、安装docker，参考：https://docs.docker.com/install/
-
-2、安装 docker-compose，参考：https://docs.docker.com/compose/install/
-
-Ps：此处提供linux通用安装命令：
+docker-compose.yml          # 编排：openresty / php / mariadb / postgres / redis
+.env.example                # 环境变量样例（复制为 .env）
+conf/
+  nginx.conf                # stream + http 主配置（WAF 字典与预热在这里）
+  nginx/ext/                # ssl / header / proxy / page / waf / mtls
+  nginx/stream/main.conf    # SNI → 后端映射
+  nginx/upstream/app.conf   # 后端 upstream（必须先于 vhost 加载）
+  nginx/cert/               # 证书（不入库，见目录内 README）
+  vhost/                    # 站点示例（含 mTLS 示例）
+  php/                      # Dockerfile / php.ini / www.conf
+  mariadb/my.cnf
+  postgres/init/            # 首次初始化 SQL
+  redis/redis.conf
+opt/
+  mtls/                     # 私有 CA 与客户端证书签发脚本
+  backup/backup.sh          # 备份脚本（MySQL / PostgreSQL）
 ```
-curl -L "https://github.com/docker/compose/releases/download/1.23.2/docker-compose-$(uname -s)-$(uname -m)" -o /usr/bin/docker-compose
-chmod +x /usr/bin/docker-compose
+
+## 快速开始
+
+```bash
+cp .env.example .env && vim .env        # 改口令、DATABASE_URL
+
+# 数据目录要先建好并给对属主，否则容器起不来
+mkdir -p data/{mariadb,postgres,redis} logs/{nginx,php} www
+chown -R 999:999 data/mariadb data/postgres
+
+# 二选一
+docker compose --profile mariadb up -d
+docker compose --profile pgsql   up -d
+
+docker compose ps
 ```
-3、启动domp
+
+## 数据库：MariaDB 与 PostgreSQL 二选一
+
+| | MariaDB | PostgreSQL |
+|---|---|---|
+| profile | `mariadb` | `pgsql` |
+| 镜像 | `mariadb:11.4` | `postgres:16-alpine` |
+| 数据目录 | `./data/mariadb` | `./data/postgres` |
+| 端口 | `127.0.0.1:3306` | `127.0.0.1:5432` |
+| PHP 扩展 | `pdo_mysql` | `pdo_pgsql` / `pgsql` |
+
+两个驱动都编进了 `conf/php/Dockerfile`，切换只需改 `.env` 的 `COMPOSE_PROFILES`
+和 `DATABASE_URL`，**不用重建镜像**。PostgreSQL 首次初始化会执行
+`conf/postgres/init/*.sql`（默认装 `pg_trgm` / `citext` / `uuid-ossp`）。
+
+> 注意：`init` 只在数据目录为空时执行一次，之后改 SQL 需要手工执行或重建数据目录。
+
+## WAF
+
+三件套都在 `conf/nginx/ext/`：
+
+| 文件 | 作用 |
+|---|---|
+| `waf.conf` | access 阶段规则 + log 阶段扫描计数自动封禁 |
+| `waf.lua` | 黑名单存储（L1 shared dict + L2 Redis），`ban` / `unban` / `prewarm` |
+| `wafcfg.lua` | 全部可调参数（站点限速、放行名单、封禁网段、扫描阈值） |
+
+默认 `WAF_MODE=monitor`，只记日志不拦截。观察一周、确认没有误杀后再改 `block`。
+
+要点：
+
+- 命中只加分，累计到阈值才处置，避免单条弱规则误杀；
+- Redis 不可用时 **fail-open**，WAF 自身故障不会打死站点；
+- `log_by_lua` 阶段禁止 cosocket，自动封禁走 `ban_async()`；
+- 大文件上传的 location 用 `set $waf_skip 1;` 跳过 body 扫描。
+
+## mTLS
+
+```bash
+./opt/mtls/gen-ca.sh                        # 建私有 CA（只跑一次）
+./opt/mtls/gen-server.sh mtls.example.com   # 服务端证书（带 SAN）
+./opt/mtls/gen-client.sh alice              # 客户端证书 + p12
+./opt/mtls/list.sh                          # 查看已签发与吊销状态
+./opt/mtls/revoke.sh alice                  # 吊销并重生成 CRL
 ```
-docker-compose up -d
+
+拷贝 `conf/vhost/example.com_mtls.conf.example` 去掉后缀、改域名即可启用，
+受保护路径靠 `if ($mtls_state != "ok")` 强制校验。
+
+> `ssl_verify_client optional` 会让浏览器弹证书选择框，所以只在该站点开启。
+> 不想打扰前台访客可以用「双端口」：8443 公开、9443 强制 `on`，stream 层再加一条映射。
+
+## 安全审查：本次修掉的四处问题
+
+| # | 问题 | 影响 | 处理 |
+|---|---|---|---|
+| 1 | `real_ip_header` 采信任意来源的头 + `set_real_ip_from 0.0.0.0/0` | 伪造 `X-Forwarded-For` 即可绕过 IP 封禁与 CC 限速 | 改为只信任白名单网段，示例用文档网段 |
+| 2 | WAF 里硬编码 Redis 明文口令 | 口令随代码外泄 | 只从环境变量读，仓库无默认值 |
+| 3 | `waf.conf` 带 UTF-8 BOM | nginx 启动报 `unknown directive "﻿#"` | 全仓库校验并去除 BOM |
+| 4 | `upstream` 在 vhost 之后加载 | `no port in upstream`，配置起不来 | upstream 先于 `conf.d` 加载 |
+
+## 验证
+
+改完 nginx 配置后，用目标镜像跑一次语法检查（不碰生产容器）：
+
+```bash
+docker run --rm --network none --add-host host.docker.internal:127.0.0.1 \
+  -v "$PWD/conf:/src:ro" ghcr.io/example/openresty-mail:latest sh -c '
+    mkdir -p /etc/nginx/{conf.d,ext,stream,upstream,cert,var}
+    cp -r /src/vhost/. /etc/nginx/conf.d/;  cp -r /src/nginx/ext/. /etc/nginx/ext/
+    cp -r /src/nginx/stream/. /etc/nginx/stream/; cp -r /src/nginx/upstream/. /etc/nginx/upstream/
+    cp -r /src/nginx/cert/. /etc/nginx/cert/; cp /src/nginx.conf /etc/nginx/nginx.conf
+    nginx -t -c /etc/nginx/nginx.conf
+  '
 ```
+
+## 迁移提示
+
+老模板的 `etc/nginx/conf.d/...` 结构已替换为 `conf/...`（与线上一致）。
+从旧结构迁移时注意三处：`etc/nginx/conf.d/ext/` → `conf/nginx/ext/`、
+`etc/php/` → `conf/php/`、`etc/nginx/conf.d/vhost/` → `conf/vhost/`。
+
+## License
+
+见 [LICENSE](LICENSE)。

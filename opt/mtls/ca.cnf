@@ -1,0 +1,60 @@
+# domp 私有 CA 配置（供 openssl ca 使用）
+# 目录通过环境变量 PKI_DIR 传入，脚本里会 export
+
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+dir               = $ENV::PKI_DIR
+database          = $ENV::PKI_DIR/index.txt
+new_certs_dir     = $ENV::PKI_DIR/newcerts
+certificate       = $ENV::PKI_DIR/ca.crt
+serial            = $ENV::PKI_DIR/serial
+crlnumber         = $ENV::PKI_DIR/crlnumber
+private_key       = $ENV::PKI_DIR/ca.key
+default_md        = sha256
+default_days      = 365
+default_crl_days  = 30
+policy            = policy_cn
+unique_subject    = no
+copy_extensions   = none
+
+[ policy_cn ]
+commonName             = supplied
+organizationalUnitName = optional
+organizationName       = optional
+countryName            = optional
+stateOrProvinceName    = optional
+localityName           = optional
+emailAddress           = optional
+
+[ req ]
+distinguished_name = req_dn
+prompt             = no
+default_md         = sha256
+
+[ req_dn ]
+CN = domp-root-ca
+O  = domp
+
+# 根证书
+[ v3_ca ]
+basicConstraints      = critical,CA:TRUE,pathlen:0
+keyUsage              = critical,keyCertSign,cRLSign
+subjectKeyIdentifier  = hash
+
+# 服务端证书（SAN 由脚本生成的临时 extfile 覆盖）
+[ server_ext ]
+basicConstraints      = critical,CA:FALSE
+keyUsage              = critical,digitalSignature,keyEncipherment
+extendedKeyUsage      = serverAuth
+subjectKeyIdentifier  = hash
+authorityKeyIdentifier = keyid,issuer
+
+# 客户端证书
+[ client_ext ]
+basicConstraints      = critical,CA:FALSE
+keyUsage              = critical,digitalSignature
+extendedKeyUsage      = clientAuth
+subjectKeyIdentifier  = hash
+authorityKeyIdentifier = keyid,issuer

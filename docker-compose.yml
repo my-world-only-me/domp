@@ -1,62 +1,168 @@
-version: "3"
+# domp —— Docker + OpenResty + PHP-FPM + MariaDB/PostgreSQL + Redis
+#
+# 示例配置，所有域名/口令/网段均为占位值，部署前请按注释替换。
+#
+# 数据库二选一（默认不启用任何一个，避免两套库同时跑）：
+#   docker compose --profile mariadb up -d
+#   docker compose --profile pgsql   up -d
+# 也可以写进 .env：COMPOSE_PROFILES=mariadb
+name: domp
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
-  mysql:
-    container_name: mysql
-    image: mysql:8.0
-    ports:
-      - 127.0.0.1:3306:3306
-    volumes:
-      - /etc/localtime:/etc/localtime
-      - /data/mysql_data:/var/lib/mysql
-    command: --default-authentication-plugin=mysql_native_password
-    environment:
-      - "MYSQL_ROOT_PASSWORD=yourpassword"
-    privileged: true
-    restart: always
-
-  redis:
-    container_name: redis
-    image: redis:latest
-    ports:
-      - 127.0.0.1:6379:6379
-    volumes:
-      - /data/redis:/data
-      - /etc/localtime:/etc/localtime
-    command: redis-server --appendonly yes
-    privileged: true
-    restart: always 
- 
-  php-fpm:
-    # build: ./etc/php/dockerfile/74/
-    container_name: php-fpm
-    image: jagerzhang/php-fpm:7.4
-    volumes:
-      - /etc/localtime:/etc/localtime
-      - ./etc/php/php-fpm.d/php-fpm.conf:/usr/local/etc/php-fpm.conf
-      - /dev/shm:/dev/shm
-      - /var/log:/data/wwwlogs/php-fpm
-      - /data:/data
-      - /tmp:/tmp
-    network_mode: host
-    depends_on:
-      - mysql
-      - redis
-    privileged: true
-    restart: always
-
+  # ── OpenResty（GitHub Actions 自建镜像：Alpine + Mail 模块）──────────────
   openresty:
+    image: ${OPENRESTY_IMAGE:-ghcr.io/example/openresty-mail:latest}
     container_name: openresty
-    image: openresty/openresty:centos
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # WAF 的 Redis 连接（waf.lua 只从环境变量读口令，仓库里不留默认密码）
+      WAF_REDIS_HOST: redis
+      WAF_REDIS_PORT: "6379"
+      WAF_REDIS_PASS: ${REDIS_PASSWORD:-}
     volumes:
-      - /etc/localtime:/etc/localtime
-      - ./etc/nginx/conf.d:/etc/nginx/conf.d
-      - ./etc/nginx/cert:/etc/nginx/cert
-      - /dev/shm:/dev/shm
-      - /data:/data
-      - /tmp:/tmp
-    network_mode: host
+      - /etc/localtime:/etc/localtime:ro
+      - ./conf/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./conf/vhost:/etc/nginx/conf.d:ro
+      - ./conf/nginx/ext:/etc/nginx/ext:ro
+      - ./conf/nginx/stream:/etc/nginx/stream:ro
+      - ./conf/nginx/upstream:/etc/nginx/upstream:ro
+      - ./conf/nginx/cert:/etc/nginx/cert:ro
+      - ./www:/usr/local/openresty/nginx/html
+      - ./logs/nginx:/usr/local/openresty/nginx/logs
     depends_on:
-      - php-fpm
+      - php
       - redis
-    privileged: true
-    restart: always
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      backend:
+        ipv4_address: 172.20.0.13
+
+  # ── PHP-FPM（本地构建镜像）─────────────────────────────────────────────
+  php:
+    build:
+      context: ./conf/php
+      dockerfile: Dockerfile
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.2}
+    image: domp/php:${PHP_VERSION:-8.2}
+    container_name: php-fpm
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 应用侧优先读这条；换库只改这一个变量
+      DATABASE_URL: ${DATABASE_URL:-}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./www:/usr/local/openresty/nginx/html
+      - ./conf/php/php.ini:/usr/local/etc/php/php.ini:ro
+      - ./conf/php/www.conf:/usr/local/etc/php-fpm.d/www.conf:ro
+      - ./logs/php:/var/log/php
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      backend:
+        ipv4_address: 172.20.0.12
+
+  # ── MariaDB（可选，profile: mariadb）───────────────────────────────────
+  mariadb:
+    profiles: ["mariadb"]
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    container_name: mariadb
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3306:3306"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?请在 .env 设置 MARIADB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${MARIADB_DATABASE:-app}
+      MARIADB_USER: ${MARIADB_USER:-app}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?请在 .env 设置 MARIADB_PASSWORD}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./data/mariadb:/var/lib/mysql
+      - ./conf/mariadb/my.cnf:/etc/mysql/my.cnf:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      backend:
+        ipv4_address: 172.20.0.10
+
+  # ── PostgreSQL（可选，profile: pgsql）──────────────────────────────────
+  postgres:
+    profiles: ["pgsql"]
+    image: postgres:${POSTGRES_VERSION:-16-alpine}
+    container_name: postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 设置 POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+      # 用子目录，避免数据目录里的 lost+found 让 initdb 拒绝启动
+      PGDATA: /var/lib/postgresql/data/pgdata
+    command:
+      - postgres
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-200}
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-256MB}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./conf/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      backend:
+        ipv4_address: 172.20.0.14
+
+  # ── Redis（官方镜像，WAF 黑名单 + 应用缓存）───────────────────────────
+  redis:
+    image: redis:${REDIS_VERSION:-7-alpine}
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./data/redis:/data
+      - ./conf/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--requirepass", "${REDIS_PASSWORD:-}"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      backend:
+        ipv4_address: 172.20.0.11
+
+networks:
+  backend:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

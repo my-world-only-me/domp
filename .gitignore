@@ -1,0 +1,32 @@
+# 环境与密钥
+.env
+.env.*
+!.env.example
+
+# 运行期数据（一律不入库）
+data/
+logs/
+www/
+pki/
+
+# 证书与私钥
+*.key
+*.pem
+*.crt
+*.p12
+conf/nginx/cert/*
+!conf/nginx/cert/README.md
+!conf/nginx/cert/options-ssl-nginx.conf
+conf/nginx/.htpasswd
+
+# 备份产物
+*.tar.gz
+*.tgz
+*.age
+*.enc
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
+.DS_Store
