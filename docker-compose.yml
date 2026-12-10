@@ -146,6 +146,8 @@ services:
       - "127.0.0.1:6379:6379"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      # 供 healthcheck 里的 redis-cli 使用（容器内读取，不落到镜像里）
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - ./data/redis:/data
