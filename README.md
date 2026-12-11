@@ -38,7 +38,7 @@ conf/
   redis/redis.conf
 opt/
   mtls/                     # 私有 CA 与客户端证书签发脚本
-  backup/backup.sh          # 备份脚本（MySQL / PostgreSQL）
+  backup/db-backup.sh       # 数据库备份（MariaDB / PostgreSQL，口令走环境变量）
 ```
 
 ## 快速开始
@@ -124,6 +124,20 @@ EdgeOne 免费版已不再提供回源 IP 段，所以 `set_real_ip_from` 这条
 
 > 令牌没配时 `origin_guard` 会放行并退回 `remote_addr`，避免把自己锁在门外；
 > 但**上线务必配上**，否则直连流量又回到「可伪造 IP」的状态。
+
+## 数据库备份
+
+```bash
+# 口令从环境变量传入，脚本里没有任何默认密码
+DB_KIND=mysql    DB_NAME=app DB_USER=app DB_PASSWORD="$(grep '^MARIADB_PASSWORD=' .env | cut -d= -f2-)" \
+  ./opt/backup/db-backup.sh
+
+DB_KIND=postgres DB_NAME=app DB_USER=app DB_PASSWORD="$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)" \
+  ./opt/backup/db-backup.sh
+```
+
+只做「导出 + 压缩 + 本地轮转」（默认保留 7 天），上传对象存储自己接
+（`ossutil` / `rclone` 一行就够），避免脚本绑死某家云。
 
 ## 安全审查：本次修掉的四处问题
 
